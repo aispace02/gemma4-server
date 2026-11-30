@@ -37,7 +37,7 @@
             ]
         },
         "local-qwen38-27b": {
-            "baseUrl": "http://192.168.137.13:8085/v1",
+            "baseUrl": "http://192.168.137.240:8085/v1",
             "api": "openai-completions",
             "apiKey": "not-needed",
             "compat": {

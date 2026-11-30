@@ -388,11 +388,11 @@ docker compose config | grep -A8 -E 'runtime:|devices:'
 
 ## 7. Pi Agent / Prime Agent 接入
 
-完整示例配置见 [`docs/backup/pi-agent/models.json`](docs/backup/pi-agent/models.json) 与 [`docs/backup/prime-agent/models.json`](docs/backup/prime-agent/models.json)。以下是 Pi Agent 最小接入步骤。
+完整、脱敏的模型定义见 [`docs/backup/pi-agent/models.json`](docs/backup/pi-agent/models.json) 与 [`docs/backup/prime-agent/models.json`](docs/backup/prime-agent/models.json)。两份备份均不包含 API key；认证信息应保留在当前用户的 Agent 配置或环境变量中。
 
-### 7.1 注册本地模型
+### 7.1 Pi Agent 直连 Jetson 本地模型
 
-创建或修改 `~/.pi/agent/models.json`，将 `<JETSON_IP>` 替换为 Jetson 实际地址：
+Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/agent/models.json`，将 `<JETSON_IP>` 替换为 Jetson 实际地址：
 
 ```json
 {
@@ -415,9 +415,9 @@ docker compose config | grep -A8 -E 'runtime:|devices:'
 }
 ```
 
-> `qwen-image` 为图像生成/编辑服务，无需注册到聊天 Agent；实际备份文件中的 `compat` 字段及 `prime-agent` 使用 `maxTokens` 键名的差异可对照 `docs/backup/` 按需补充。
+> `qwen-image` 为图像生成/编辑服务，无需注册到聊天 Agent。Pi 的本地模型路径不经过 Headroom；其缓存与上下文优化由 Pi 自身扩展处理。
 
-### 7.2 设置默认模型
+### 7.2 Pi Agent 设置默认模型
 
 在 `~/.pi/agent/settings.json` 中配置：
 
@@ -430,6 +430,52 @@ docker compose config | grep -A8 -E 'runtime:|devices:'
 ```
 
 会话中输入 `/model local-qwen38-27b/qwen3.8-27b` 即可切换模型。
+
+### 7.3 Prime Agent 通过 Headroom 使用 Jetson Qwen
+
+本机的 `headroom-proxy.service` 将 `127.0.0.1:8787` 固定转发到 Jetson 的 `http://192.168.137.240:8085/v1`。Prime 的本地 Qwen provider 应指向该本机代理：
+
+```json
+{
+  "providers": {
+    "local-qwen38-27b": {
+      "baseUrl": "http://127.0.0.1:8787/v1",
+      "api": "openai-completions",
+      "models": [{
+        "id": "qwen3.8-27b",
+        "name": "Local Qwen3.8 27B",
+        "contextWindow": 262144,
+        "maxTokens": 8192,
+        "input": ["text"]
+      }]
+    }
+  }
+}
+```
+
+启动或检查代理：
+
+```bash
+systemctl --user enable --now headroom-proxy.service
+systemctl --user is-active headroom-proxy.service
+curl -fsS http://127.0.0.1:8787/livez
+```
+
+Headroom 在将请求转发给 Qwen 前压缩上下文和工具输出；Prime 的默认模型可保持为 `local-qwen38-27b/qwen3.8-27b`。若代理不可用，不应把 Prime 直接切回旧的 Jetson IP 后继续假定存在压缩效果。
+
+### 7.4 Prime Agent 通过 Headroom 使用外部上游
+
+Headroom 的 `--openai-api-url` 为一个代理进程指定**单个固定上游**。因此现有 `:8787` 只能代理 Jetson Qwen，不能同时拿来代理 NVIDIA、Z.AI 等外部模型；把 NVIDIA provider 的 `baseUrl` 改成 `:8787` 会把请求错误地转发到 Jetson。
+
+若要对外部 OpenAI 兼容上游也进行压缩，应为每个上游启动独立的 Headroom 实例，例如 NVIDIA：
+
+```bash
+headroom proxy --host 127.0.0.1 --port 8788 \
+  --openai-api-url https://integrate.api.nvidia.com/v1 \
+  --provider-name NVIDIA
+```
+
+随后将该外部 provider 的 `baseUrl` 设为 `http://127.0.0.1:8788/v1`，其余模型 ID、`authHeader` 和 NVIDIA 认证保持不变。API key 不应写入本仓库或 systemd unit；由 Prime 的用户级认证配置或启动环境提供。当前备份中的 NVIDIA Kimi 采用官方模型 ID `moonshotai/kimi-k3.1-pro`，但当前实际配置是直连 NVIDIA；只有启动上述独立代理后才会经过 Headroom。
 
 ## 8. 参考资源
 
