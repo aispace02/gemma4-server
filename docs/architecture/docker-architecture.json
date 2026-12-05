@@ -85,12 +85,12 @@
       "y": 354,
       "width": 200,
       "height": 92,
-      "label": "qwen38-27b (:8085)",
-      "sublabel": "/opt/llama:ro · mlock=-1",
+      "label": "LLM (:8085 / :8086)",
+      "sublabel": "qwen38-27b · qwen4-35b",
       "fill": "#eff6ff",
       "stroke": "#2563eb",
       "flat": true,
-      "source_refs": ["docker-compose.yml#L74-L109"]
+      "source_refs": ["docker-compose.yml#L74-L151"]
     },
     {
       "id": "host-models",

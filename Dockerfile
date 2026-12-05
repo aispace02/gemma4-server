@@ -17,20 +17,25 @@
 #         -DCMAKE_BUILD_TYPE=Release \
 #         -DGGML_NATIVE=ON \
 #         -DGGML_CUDA=ON \
-#         -DCMAKE_CUDA_ARCHITECTURES=87 \
+#         -DCMAKE_CUDA_ARCHITECTURES=87-real \
 #         -DGGML_CUDA_FA=ON \
-#         -DGGML_CUDA_FA_QUANTS=all \
+#         -DGGML_CUDA_FA_QUANTS="f16-f16;bf16-bf16;q8_0-q8_0;q8_0-q4_0;q4_0-q4_0" \
 #         -DGGML_CUDA_GRAPHS=ON \
 #         -DGGML_CUDA_NO_VMM=ON \
-#         -DGGML_CUDA_CCCL_VERSION=v3.4.3
+#         -DGGML_CUDA_COMPRESSION_MODE=speed \
+#         -DGGML_CUDA_NCCL=OFF \
+#         -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
+#         -DLLAMA_BUILD_TESTS=OFF \
+#         -DLLAMA_BUILD_EXAMPLES=OFF
 #     cmake --build llama.cpp/build --parallel
 #     sudo cmake --install llama.cpp/build --prefix /usr/local
 #     sudo ldconfig
 #     docker compose restart   # 无需 build，直接重启即可
 #
 #   注: GGML_CUDA_FA_ALL_QUANTS 已被上游弃用（仍可用但打印警告），
-#       统一改用 GGML_CUDA_FA_QUANTS=all；CCCL 3.4.3 用于启用 CUB
-#       DeviceTopK 快速采样路径（详见 README 4.1 节）。
+#       统一改用 GGML_CUDA_FA_QUANTS（此处只编译本机实际用到的 K/V 组合）；
+#       CCCL 3.4.3 用于启用 CUB DeviceTopK 快速采样路径并修复旧版竞态
+#       （详见 README 4.1 节）。
 #
 # 注意: 在 Jetson 上 runtime: nvidia 会自动将宿主机 CUDA 13.2.1 驱动库
 #       挂载进容器，宿主机编译的 ARM aarch64 二进制在容器内可直接运行。
@@ -46,7 +51,8 @@
 FROM nvcr.io/nvidia/cuda:13.2.1-runtime-ubuntu24.04
 
 # 安装运行时依赖
-# libcurl4: llama-server 的 URL 模型下载支持
+# libcurl4: 在 Ubuntu 24.04 下会自动一并安装 libssl3t64 与 ca-certificates，
+#           满足新版 llama-server (LLAMA_OPENSSL=ON) 对 libssl/libcrypto 的依赖
 # libgomp1: OpenMP 并行计算支持（llama.cpp 需要）
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libcurl4 \

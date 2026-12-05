@@ -55,6 +55,26 @@
                     ]
                 }
             ]
+        },
+        "local-qwen4-35b-a3b": {
+            "baseUrl": "http://192.168.137.240:8086/v1",
+            "api": "openai-completions",
+            "apiKey": "not-needed",
+            "compat": {
+                "supportsLongCacheRetention": true,
+                "sendSessionAffinityHeaders": true
+            },
+            "models": [
+                {
+                    "id": "qwen4-35b-a3b",
+                    "name": "Local Qwen4 35B-A3B",
+                    "contextWindow": 262144,
+                    "maxOutputTokens": 8192,
+                    "input": [
+                        "text"
+                    ]
+                }
+            ]
         }
     }
 }

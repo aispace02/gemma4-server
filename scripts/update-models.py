@@ -75,7 +75,14 @@ MODEL_SPECS = (
         "unsloth/Qwen3.8-27B-GGUF",
         "Qwen3.8-27B-UD-Q4_K_XL.gguf",
         "Qwen3.8 27B Dense (Unsloth Dynamic V3.0)",
-        ("MTP/mtp-Qwen3.8-27B-Q4_0.gguf",),
+        # 主文件已内置 blk.64 MTP 层 (Q8_0/Q6_K)，无需低精度外挂 MTP 草稿文件。
+    ),
+    ModelSpec(
+        "qwen4-35b-a3b",
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+        "Qwen4 35B-A3B MoE (Unsloth Dynamic V3.1)",
+        ("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",),
     ),
     ModelSpec(
         "qwen-image",

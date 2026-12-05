@@ -2,10 +2,11 @@
 
 本项目使用 Docker Compose 在 NVIDIA Jetson Orin AGX（JetPack 7.2 / CUDA 13.2.1 / Ubuntu 24.04）上运行本地 GGUF 推理服务：
 
-- `qwen38-27b`：LLM 文本推理服务（基于 `llama.cpp`）
+- `qwen38-27b`：Qwen3.8 27B Dense 文本推理服务（基于 `llama.cpp`，偏重高密度单点推理与硬核算法）
+- `qwen4-35b-a3b`：Qwen4 35B-A3B MoE 文本推理服务（基于 `llama.cpp`，偏重日常工程编码、Agent 多文件重构与长上下文高速交互）
 - `qwen-image`：文生图与图片编辑服务（基于 `stable-diffusion.cpp`）
 
-> 仓库早期曾包含 Gemma-4 等模型配置，现已精简为仅维护上述两个服务。
+> 仓库早期曾包含 Gemma-4 等模型配置，现已精简为上述服务；`qwen38-27b` 与 `qwen4-35b-a3b` 建议按需启停，不要同时常驻。
 
 **目录**
 
@@ -29,8 +30,8 @@
 
 | 内容 | 是否进入 Image | Host 来源 | Container 内路径 / 生效方式 | 更新方式 |
 | --- | --- | --- | --- | --- |
-| CUDA 运行库和系统依赖 | 是 | NGC `cuda:13.2.1-runtime-ubuntu24.04`、`Dockerfile` | 镜像内系统库（含 `libcurl4`、`libgomp1`） | 修改 `Dockerfile` 后 `docker compose build` |
-| `llama-server` 与共享库 | 否 | `/usr/local/bin`、`/usr/local/lib` | `qwen38-27b`：`/opt/llama/bin`、`/opt/llama/lib`（`:ro`，避开 CDI 扫描） | 宿主机编译安装后启动或重启 `qwen38-27b` |
+| CUDA 运行库和系统依赖 | 是 | NGC `cuda:13.2.1-runtime-ubuntu24.04`、`Dockerfile` | 镜像内系统库（含 `libcurl4`/`libssl3t64`、`libgomp1`） | 修改 `Dockerfile` 后 `docker compose build` |
+| `llama-server` 与共享库 | 否 | `/usr/local/bin`、`/usr/local/lib` | `qwen38-27b` / `qwen4-35b-a3b`：`/opt/llama/bin`、`/opt/llama/lib`（`:ro`，避开 CDI 扫描） | 宿主机编译安装后启动或重启对应服务 |
 | `sd-server`（静态链接 `ggml`） | 否 | `/opt/sdcpp/bin` | `qwen-image`：`/opt/sdcpp/bin`（`:ro`，与 `llama.cpp` 隔离） | 宿主机编译安装后启动或重启 `qwen-image` |
 | 模型权重与附属文件 | 否 | `/mnt/ssd/huggingface` | 两服务共用：`/root/.cache/huggingface`（读写） | 使用更新脚本后启动或重启对应服务 |
 | GPU 与 NVIDIA Driver | 否 | Jetson 宿主机 | `runtime: nvidia` + `nvidia.com/gpu=all` + `NVIDIA_VISIBLE_DEVICES=all` / `NVIDIA_DRIVER_CAPABILITIES=all` | 更新 JetPack/驱动和宿主机配置 |
@@ -69,22 +70,36 @@ python3 scripts/update-models.py --list
 
 # 下载一个模型（默认写入 /mnt/ssd/huggingface）
 python3 scripts/update-models.py qwen38-27b
+python3 scripts/update-models.py qwen4-35b-a3b
 
-# 启动单个模型服务
+# 启动单个模型服务（两个 LLM 勿同时运行）
 docker compose up -d qwen38-27b
+# 或切换为 qwen4-35b-a3b:
+# docker compose stop qwen38-27b && docker compose up -d qwen4-35b-a3b
 ```
 
 若系统未安装 `modelscope`，脚本会自动通过 `uv run --no-project --with modelscope` 临时运行，不污染系统环境；运行前会自动清除代理环境变量，直连中国大陆 ModelScope。
 
 ### 1.4 验证服务
 
-在局域网内另一台设备上验证 `qwen38-27b`（本机测试可将 `<JETSON_IP>` 改为 `localhost`）：
+在局域网内另一台设备上验证 `qwen38-27b`（`:8085`）或 `qwen4-35b-a3b`（`:8086`），本机测试可将 `<JETSON_IP>` 改为 `localhost`：
 
 ```bash
+# 验证 qwen38-27b (:8085)
 curl -sN http://<JETSON_IP>:8085/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "qwen3.8-27b",
+    "messages": [{"role": "user", "content": "你好"}],
+    "chat_template_kwargs": {"enable_thinking": true},
+    "stream": true
+  }'
+
+# 验证 qwen4-35b-a3b (:8086，支持 reasoning_effort: xhigh/high/low/off 或 enable_thinking)
+curl -sN http://<JETSON_IP>:8086/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "qwen4-35b-a3b",
     "messages": [{"role": "user", "content": "你好"}],
     "chat_template_kwargs": {"enable_thinking": true},
     "stream": true
@@ -99,10 +114,16 @@ curl -sN http://<JETSON_IP>:8085/v1/chat/completions \
 
 | Compose 服务 | 模型 | 后端端口 | 上下文 | 适用场景 |
 | --- | --- | ---: | ---: | --- |
-| `qwen38-27b` | Qwen3.8 27B Dense（MTP 推测解码） | 8085 | 256K | 通用推理、编程、长上下文 |
+| `qwen38-27b` | Qwen3.8 27B Dense（内置 MTP + `q8_0` KV） | 8085 | 256K | 高密度单点推理、硬核算法/模板逻辑 |
+| `qwen4-35b-a3b` | Qwen4 35B-A3B MoE（内置 MTP + `f16` KV + Engram 懒加载） | 8086 | 256K（原生 1M） | 日常工程编码、Agent 多文件重构、长上下文高速交互 |
 | `qwen-image` | Qwen-Image-2.1 (sd.cpp) | 8083 | — | 文生图、图片编辑（支持参考图） |
 
-> **64GB 统一内存共存提示**：`qwen38-27b` 仅模型权重约 18.3 GB（叠加 256K KV 缓存与 `--cache-ram 8192` 后，长上下文场景可接近或超过 64GB 物理内存）；`qwen-image` 权重约 10.4 GiB（常驻约 10.2 GiB）。两者同时运行前请先通过 `jtop` / `docker stats` 确认可用内存余量，必要时先配置 [6.1 16GB Swap](#61-扩大-swap)，或使用 `docker compose stop` 暂时停掉不需要的服务。
+> **64GB 统一内存共存提示**：
+>
+> - `qwen38-27b` 模型权重约 17 GiB（含内置 MTP 层），256K 满载 `q8_0/q8_0` KV 约 9.0 GiB，总常驻约 28–29 GiB（外加 `--cache-ram 8192` 的提示词缓存）。
+> - `qwen4-35b-a3b`（`UD-Q4_K_XL`）磁盘共两分片合计约 33.8 GiB（分片 1 主干+内置 MTP 23.0 GiB，分片 2 20B Engram 10.7 GiB）；启用 `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU` 从 NVMe SSD 按需懒加载 Engram 后，权重常驻约 23–25 GiB，叠加 256K `f16` KV + QSA 索引器约 6.8 GiB，总常驻约 31 GiB。
+> - **`qwen38-27b` 与 `qwen4-35b-a3b` 不要同时运行**，请通过 `docker compose stop <旧服务> && docker compose up -d <新服务>` 按需切换；若同时运行 `qwen-image`（权重约 10.4 GiB，常驻约 10.2 GiB），请先通过 `jtop` / `docker stats` 确认可用内存余量，必要时先配置 [6.1 16GB Swap](#61-扩大-swap)。
+> - 若未来单独为 Qwen4 启用视觉能力，切勿将 `mmproj-BF16.gguf` 直接放入 `/mnt/ssd/huggingface/` 根目录，以免覆盖 `qwen-image` 使用的同名文件。
 
 ### 2.1 服务管理命令
 
@@ -202,18 +223,21 @@ EOF
 
 ## 3. 模型更新
 
-[`scripts/update-models.py`](scripts/update-models.py) 统一维护各服务的 ModelScope 仓库与本地文件映射；其中 `qwen-image` 的四件套（扩散模型、VAE、文本编码器、mmproj）分属三个仓库，由脚本的 `extra_downloads` 统一拉取。
+[`scripts/update-models.py`](scripts/update-models.py) 统一维护各服务的 ModelScope 仓库与本地文件映射；其中 `qwen4-35b-a3b` 会自动拉取 `UD-Q4_K_XL` 的两个分片（MTP 已内置于主分片，无需额外下载独立 MTP 文件；如需更高精度可自行改用 `UD-Q5_K_XL` 对应分片），`qwen-image` 的四件套（扩散模型、VAE、文本编码器、mmproj）分属三个仓库，由脚本的 `extra_downloads` 统一拉取。
+
+> `qwen38-27b` 与 `qwen4-35b-a3b` 的主模型 GGUF 均已内置 MTP 头，`llama-server` 只需 `--spec-type draft-mtp`，**无需也不应**再下载/挂载外挂 MTP 草稿文件（外挂 `mtp-*-Q4_0.gguf` 精度更低且多占内存）。
 
 ```bash
 # 演练检查将执行的下载命令（不发起下载请求）
 python3 scripts/update-models.py --dry-run qwen38-27b
+python3 scripts/update-models.py --dry-run qwen4-35b-a3b
 
 # 更新指定模型或全部模型
-python3 scripts/update-models.py qwen38-27b qwen-image
+python3 scripts/update-models.py qwen38-27b qwen4-35b-a3b qwen-image
 python3 scripts/update-models.py --all
 
 # 指定其他目录（需同步修改 docker-compose.yml 中的模型路径）
-python3 scripts/update-models.py --model-dir /mnt/ssd/huggingface-test qwen38-27b
+python3 scripts/update-models.py --model-dir /mnt/ssd/huggingface-test qwen4-35b-a3b
 ```
 
 下载完成后生效：若服务正在运行，执行 `docker compose restart <service>`；若未运行，执行 `docker compose up -d <service>`。
@@ -231,7 +255,7 @@ modelscope download unsloth/Qwen3.8-27B-GGUF \
 
 两个引擎通过 git submodule 管理，在宿主机编译安装后直接通过只读挂载生效，**不需要重新构建 Docker 镜像**：
 
-- `llama.cpp` → 安装到 `/usr/local`（供 `qwen38-27b`）
+- `llama.cpp` → 安装到 `/usr/local`（供 `qwen38-27b` 与 `qwen4-35b-a3b` 共用）
 - `stable-diffusion.cpp` → 安装到独立前缀 `/opt/sdcpp`（供 `qwen-image`）
 
 ### 4.1 更新 llama.cpp（/usr/local）
@@ -244,12 +268,16 @@ cmake -S llama.cpp -B llama.cpp/build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DGGML_NATIVE=ON \
     -DGGML_CUDA=ON \
-    -DCMAKE_CUDA_ARCHITECTURES=87 \
+    -DCMAKE_CUDA_ARCHITECTURES=87-real \
     -DGGML_CUDA_FA=ON \
-    -DGGML_CUDA_FA_QUANTS=all \
+    -DGGML_CUDA_FA_QUANTS="f16-f16;bf16-bf16;q8_0-q8_0;q8_0-q4_0;q4_0-q4_0" \
     -DGGML_CUDA_GRAPHS=ON \
     -DGGML_CUDA_NO_VMM=ON \
-    -DGGML_CUDA_CCCL_VERSION=v3.4.3
+    -DGGML_CUDA_COMPRESSION_MODE=speed \
+    -DGGML_CUDA_NCCL=OFF \
+    -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF
 
 cmake --build llama.cpp/build --config Release --parallel
 sudo cmake --install llama.cpp/build --prefix /usr/local
@@ -260,12 +288,24 @@ sudo ldconfig
 
 关键 CMake 选项说明（Jetson Orin AGX / JetPack 7.2）：
 
-- `CMAKE_CUDA_ARCHITECTURES=87`：Orin 的 compute capability `sm_87`。
+- `CMAKE_CUDA_ARCHITECTURES=87-real`：Orin 的 compute capability `sm_87`，仅生成原生 SASS（不带 PTX），体积更小、无 JIT。
 - `GGML_CUDA_NO_VMM=ON`：Jetson 为 UMA 统一内存架构，Tegra 不支持 CUDA VMM（`cuMemCreate`），必须关闭。
-- `GGML_CUDA_FA_QUANTS=all`：为 FlashAttention 内核（`fattn-vec`、`fattn-tile`、`fattn-mma-f16`）编译全部 64 种 K/V 量化组合；上游默认仅编译 5 种对称组合，不包含 `qwen38-27b` 使用的 `--cache-type-k q8_0 --cache-type-v q4_0`（也可按需只编含 `q8_0-q4_0` 的列表缩短编译时间）。替代已弃用的 `GGML_CUDA_FA_ALL_QUANTS`。
+- `GGML_CUDA_FA_QUANTS="f16-f16;bf16-bf16;q8_0-q8_0;q8_0-q4_0;q4_0-q4_0"`：只为 FlashAttention 内核编译本机实际会用到的 K/V 组合（`qwen4-35b-a3b` 用 `f16/f16`，`qwen38-27b` 用 `q8_0/q8_0`，其余作为回退/试验档位），相比 `all`（64 种）大幅缩短编译时间与库体积；若改用其它 `--cache-type-*` 组合需同步加入列表。替代已弃用的 `GGML_CUDA_FA_ALL_QUANTS`。
+- `GGML_CUDA_COMPRESSION_MODE=speed`：CUDA fatbin 以速度优先压缩（默认 `size` 偏分发体积），加快服务启动。
+- `GGML_CUDA_NCCL=OFF`：单 SoC GPU，不需要多卡通信库。
+- `LLAMA_BUILD_TESTS=OFF` / `LLAMA_BUILD_EXAMPLES=OFF`：不再编译并安装约 59 个 `test-*` 测试程序到 `/usr/local/bin`。
 - `GGML_CUDA_CCCL_VERSION=v3.4.3`：JetPack 7.2 自带 CCCL 3.0.2，显式拉取 3.4.3 可启用 CUB `DeviceTopK` 快速路径（configure 阶段需直连 `github.com`；网络受限时可省略，仅影响 top-k 采样速度）。
+- **部署 `qwen4-35b-a3b` 前置条件**：需先执行上述 `git submodule update` 并重编安装包含 `qwen4exp` 架构与 `qwen4` 分词器支持的最新 `llama.cpp`（旧版加载会报 `unknown pre-tokenizer type: 'qwen4'`）。
 
-安装完成后，服务未启动时执行 `docker compose up -d qwen38-27b`，运行中执行 `docker compose restart qwen38-27b`。
+运行参数的精度与性能取舍（精度优先）：
+
+- **内置 MTP**：两个模型的主 GGUF 均自带 MTP 层，只用 `--spec-type draft-mtp --spec-draft-n-max 2`，不再外挂低精度草稿文件。
+- **KV 缓存**：`qwen4-35b-a3b` 用 `f16/f16`（`--cache-type-k` 同时作用于 QSA 稀疏注意力索引器，量化会让 token 选择漂移，且该模型仅 10 层稀疏注意力，256K 满载 KV 仅约 6.8 GiB）；`qwen38-27b` 用 `q8_0/q8_0`（原 V 为 `q4_0`，长上下文代码精确复制/变量追踪有可测量损失，256K 满载约 9.0 GiB）。
+- **采样**：沿用 Qwen 官方 Thinking 参数（`temp 1.0 / top_p 0.95 / top_k 20 / min_p 0 / repeat_penalty 1.0 / presence_penalty 0`），客户端请求可覆盖。
+- **吞吐**：`-t 8 --threads-batch 12`（解码少线程减少同步争用，预填充用满 12 核）、`--batch-size 2048 --ubatch-size 512`、`--ctx-checkpoints 8/16`（多轮 Agent 回退时少重算）。
+- **不要设置** `GGML_CUDA_CUBLAS_COMPUTE_TYPE=bf16`：实测对吞吐无收益（8B Q4_K：pp512 981 → 980 t/s，tg32 27.2 → 26.9 t/s），且会覆盖需要 FP32 累加的算子精度。
+
+安装完成后，服务未启动时执行 `docker compose up -d qwen38-27b`（或 `qwen4-35b-a3b`），运行中执行 `docker compose restart qwen38-27b`（或 `qwen4-35b-a3b`）。
 
 > `.gitmodules` 已配置 `llama.cpp` 与 `stable-diffusion.cpp` 跟踪 `master` 并忽略指针变更，更新子模块后主仓库不会提示脏状态。
 
@@ -342,7 +382,7 @@ panic: runtime error: slice bounds out of range [:73] with capacity 71
 由于禁用了 `update-ldcache`，Compose 已手动设置 `LD_LIBRARY_PATH`（**不要添加 `openrm` 路径**，否则 CUDA 设备可能无法识别）：
 
 ```bash
-# qwen38-27b
+# qwen38-27b / qwen4-35b-a3b
 LD_LIBRARY_PATH=/opt/llama/lib:/usr/lib/aarch64-linux-gnu/nvidia:/opt/nvidia/l4t-gpu-libs/nvgpu
 
 # qwen-image（静态链接 ggml，不挂载 /opt/llama/lib）
@@ -392,7 +432,7 @@ docker compose config | grep -A8 -E 'runtime:|devices:'
 
 ### 7.1 Pi Agent 直连 Jetson 本地模型
 
-Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/agent/models.json`，将 `<JETSON_IP>` 替换为 Jetson 实际地址：
+Pi Agent 可直连 Jetson 的 `qwen38-27b`（`:8085`）与 `qwen4-35b-a3b`（`:8086`）服务。创建或修改 `~/.pi/agent/models.json`，将 `<JETSON_IP>` 替换为 Jetson 实际地址：
 
 ```json
 {
@@ -410,6 +450,20 @@ Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/ag
           "input": ["text"]
         }
       ]
+    },
+    "local-qwen4-35b-a3b": {
+      "baseUrl": "http://<JETSON_IP>:8086/v1",
+      "api": "openai-completions",
+      "apiKey": "not-needed",
+      "models": [
+        {
+          "id": "qwen4-35b-a3b",
+          "name": "Local Qwen4 35B-A3B",
+          "contextWindow": 262144,
+          "maxOutputTokens": 8192,
+          "input": ["text"]
+        }
+      ]
     }
   }
 }
@@ -419,7 +473,7 @@ Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/ag
 
 ### 7.2 Pi Agent 设置默认模型
 
-在 `~/.pi/agent/settings.json` 中配置：
+在 `~/.pi/agent/settings.json` 中配置（也可将默认模型设为 `local-qwen4-35b-a3b` / `qwen4-35b-a3b`）：
 
 ```json
 {
@@ -429,11 +483,11 @@ Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/ag
 }
 ```
 
-会话中输入 `/model local-qwen38-27b/qwen3.8-27b` 即可切换模型。
+会话中输入 `/model local-qwen4-35b-a3b/qwen4-35b-a3b` 或 `/model local-qwen38-27b/qwen3.8-27b` 即可按当前运行的后端容器切换模型。
 
 ### 7.3 Prime Agent 通过 Headroom 使用 Jetson Qwen
 
-本机的 `headroom-proxy.service` 将 `127.0.0.1:8787` 固定转发到 Jetson 的 `http://192.168.137.240:8085/v1`。Prime 的本地 Qwen provider 应指向该本机代理：
+本机的 `headroom-proxy.service` 当前将 `127.0.0.1:8787` 固定转发到 Jetson 的 `http://192.168.137.240:8085/v1`（`qwen38-27b`）。因此备份配置中 `local-qwen38-27b` 指向该本机代理，而新增的 `local-qwen4-35b-a3b` 默认直连 `http://192.168.137.240:8086/v1`，避免未调整代理上游端口时把 Qwen4 请求误发给 `:8085`：
 
 ```json
 {
@@ -444,6 +498,17 @@ Pi Agent 当前直连 Jetson 的 `qwen38-27b` 服务。创建或修改 `~/.pi/ag
       "models": [{
         "id": "qwen3.8-27b",
         "name": "Local Qwen3.8 27B",
+        "contextWindow": 262144,
+        "maxTokens": 8192,
+        "input": ["text"]
+      }]
+    },
+    "local-qwen4-35b-a3b": {
+      "baseUrl": "http://<JETSON_IP>:8086/v1",
+      "api": "openai-completions",
+      "models": [{
+        "id": "qwen4-35b-a3b",
+        "name": "Local Qwen4 35B-A3B",
         "contextWindow": 262144,
         "maxTokens": 8192,
         "input": ["text"]
@@ -461,7 +526,7 @@ systemctl --user is-active headroom-proxy.service
 curl -fsS http://127.0.0.1:8787/livez
 ```
 
-Headroom 在将请求转发给 Qwen 前压缩上下文和工具输出；Prime 的默认模型可保持为 `local-qwen38-27b/qwen3.8-27b`。若代理不可用，不应把 Prime 直接切回旧的 Jetson IP 后继续假定存在压缩效果。
+Headroom 在将请求转发给 Qwen 前压缩上下文和工具输出；Prime 的默认模型可保持为 `local-qwen38-27b/qwen3.8-27b`。若准备长期切到 `qwen4-35b-a3b` 并同样使用 Headroom 压缩，可将 `headroom-proxy.service` 的 `--openai-api-url` 改为 `http://<JETSON_IP>:8086/v1`（或按 7.4 节方式另起独立端口实例），再把 `local-qwen4-35b-a3b` 的 `baseUrl` 指向对应代理地址。若代理不可用，不应把 Prime 直接切回旧的 Jetson IP 后继续假定存在压缩效果。
 
 ### 7.4 Prime Agent 通过 Headroom 使用外部上游
 
@@ -481,6 +546,8 @@ headroom proxy --host 127.0.0.1 --port 8788 \
 
 - [NVIDIA AI IOT](https://github.com/NVIDIA-AI-IOT)
 - [Jetson Containers Quickstart](https://forums.developer.nvidia.com/t/jetson-containers-quickstart-on-nvidia-jetson-agx-64gb/365700)
-- [llama.cpp](https://github.com/ggml-org/llama.cpp)（`qwen38-27b` 服务引擎）
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)（`qwen38-27b` / `qwen4-35b-a3b` 服务引擎）
+- [unsloth/Qwen4-35B-A3B-GGUF（ModelScope）](https://www.modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF)（Qwen4 35B-A3B GGUF 与 Engram 分片）
+- [Unsloth Qwen4 运行指南](https://unsloth.ai/docs/models/qwen4)（MTP、`--lazy-mode`、Engram 懒加载与采样参数参考）
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)（`qwen-image` 服务引擎；用法见 `docs/qwen_image_2.1.md`，API 见 `examples/server/api.md`）
 - [unsloth/Qwen-Image-2.1-GGUF（ModelScope）](https://www.modelscope.cn/models/unsloth/Qwen-Image-2.1-GGUF)（扩散模型 GGUF；其余组件见 [`scripts/update-models.py`](scripts/update-models.py)）

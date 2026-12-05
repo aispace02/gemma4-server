@@ -77,11 +77,13 @@ services:
     # Qwen 官方原版 Qwen3.8-27B (Unsloth Dynamic V3.0 UD-Q4_K_XL GGUF) - 全参数 dense 模型。
     # 架构 qwen3_5 (Gated DeltaNet + Gated Attention 混合层, 64 层 dense)，
     # 已被当前 llama.cpp (含 LLM_ARCH_QWEN35) 支持。原生 262K 上下文。
-    # MTP draft (draft-mtp, n-max 2) 用于推测解码加速。
+    # MTP: 主模型 GGUF 已内置 blk.64 MTP 层 (K/V Q8_0, 其余 Q6_K, 共享主模型 embd/output)，
+    #   直接 --spec-type draft-mtp 使用即可；不再传 --model-draft 外挂 Q4_0 草稿
+    #   (其 embd/output 仅 Q3_K、FFN Q4_K，精度更低且多占 1.3 GiB)。
+    # 精度优先: KV 缓存 K/V 均 q8_0 (原 V 为 q4_0)，256K 满载 KV 约 9.0 GiB。
     command: >
       llama-server
       -m /root/.cache/huggingface/Qwen3.8-27B-UD-Q4_K_XL.gguf
-      --model-draft /root/.cache/huggingface/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
       --spec-type draft-mtp
       --spec-draft-n-max 2
       --parallel 1
@@ -91,14 +93,62 @@ services:
       -c 262144
       --flash-attn on
       --cache-type-k q8_0
-      --cache-type-v q4_0
+      --cache-type-v q8_0
       -t 8
-      --batch-size 512
-      --ubatch-size 256
+      --threads-batch 12
+      --batch-size 2048
+      --ubatch-size 512
       --load-mode mlock
       --jinja
       --cache-ram 8192
-      --swa-checkpoints 4
+      --ctx-checkpoints 8
+      --n-predict 8192
+      --temperature 1.0
+      --top-p 0.95
+      --repeat-penalty 1.0
+      --top-k 20
+      --min-p 0.0
+      --presence-penalty 0.0
+      --reasoning-preserve
+
+  qwen4-35b-a3b:
+    <<: *llama-common
+    container_name: qwen4-35b-a3b
+    # Qwen 官方原版 Qwen4-35B-A3B (Unsloth Dynamic V3.1 UD-Q4_K_XL GGUF) - 35B MoE (激活 3B)。
+    # 架构 qwen4exp (GGUF general.architecture; 分词器 pre=qwen4;
+    #   10 x [3 x Gated DeltaNet + 1 x Qwen Sparse Attention] + 256 experts)，
+    # 需先更新并重编译支持 qwen4exp 的最新 llama.cpp；原生 1M 上下文，当前默认分配 256K。
+    # 精度优先: KV 缓存用 f16/f16。--cache-type-k 同时作用于 QSA 稀疏注意力索引器 (idx_ 缓存，
+    #   决定从长上下文挑选哪 2048 个 token)，量化会让路由漂移；该模型仅 10 层稀疏注意力 (每层 2 个 KV 头)，
+    #   256K 满载 KV + Indexer 合计约 6.8 GiB，代价很小。
+    # 两分片结构: 00001-of-00002 (23.02 GiB, 主干 + 内置 Q5_K MTP) + 00002-of-00002 (10.73 GiB, 20B Engram)。
+    # 内置 MTP 直接用 --spec-type draft-mtp --spec-draft-n-max 2 启用，无需单独 --model-draft。
+    # Engram 懒加载: --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU，
+    # 从 NVMe SSD 按需读取 Engram，常驻内存约 31 GiB 含 256K f16 KV（请勿使用 mlock，也勿与 qwen38-27b 同时运行）。
+    # 进阶: 不与 qwen-image 共存时可改用 UD-Q5_K_XL (主干 25.93 GiB + Engram 14.31 GiB) 提升 C++ 严谨度。
+    command: >
+      llama-server
+      -m /root/.cache/huggingface/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+      --spec-type draft-mtp
+      --spec-draft-n-max 2
+      --parallel 1
+      --host 0.0.0.0
+      --port 8086
+      -ngl 999
+      -c 262144
+      --flash-attn on
+      --cache-type-k f16
+      --cache-type-v f16
+      -t 8
+      --threads-batch 12
+      --batch-size 2048
+      --ubatch-size 512
+      --load-mode mmap
+      --lazy-mode on
+      -ot per_layer_token_embd=CPU
+      --jinja
+      --cache-ram 8192
+      --ctx-checkpoints 16
       --n-predict 8192
       --temperature 1.0
       --top-p 0.95
@@ -117,7 +167,7 @@ services:
     # --sage-attn: SageAttention INT8 注意力 kernel (sm_87 走 SM80+ 兼容路径)，
     # 实测比 --diffusion-fa 采样快约 10%，不支持的层自动回退 FA。
     # 内存: 权重合计约 10.4 GiB (含 VAE/mmproj) + 采样期前缀缓存，
-    # 与 qwen38-27b 共存时注意 64GB 统一内存上限。
+    # 与 LLM 服务（qwen38-27b / qwen4-35b-a3b）共存时注意 64GB 统一内存上限。
     # API: http://<ip>:8083/ 为入口；OpenAI 风格 /v1/images/*，
     #      A1111 兼容 /sdapi/v1/*，原生异步 /sdcpp/v1/*。
     command: >

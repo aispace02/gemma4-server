@@ -89,8 +89,8 @@
   <g id="node-svc-qwen38" data-graph-role="node" data-node-id="svc-qwen38" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="300,354,500,446">
   <rect x="300.0" y="354.0" width="200.0" height="92.0" rx="10.0" fill="#eff6ff" stroke="#2563eb" stroke-width="2.0"/>
   <rect x="306.0" y="360.0" width="188.0" height="80.0" rx="7.0" fill="none" stroke="#2563eb" stroke-width="1.2" opacity="0.65"/>
-  <text data-text-role="title" data-full-text="qwen38-27b (:8085)" data-text-max-width="168.0" x="400.0" y="400.0" text-anchor="middle" class="node-title" font-size="15.61">qwen38-27b (:8085)</text>
-  <text data-text-role="subtitle" data-full-text="/opt/llama:ro · mlock=-1" data-text-max-width="168.0" x="400.0" y="422.0" text-anchor="middle" class="node-sub" font-size="12">/opt/llama:ro · mlock=-1</text>
+  <text data-text-role="title" data-full-text="LLM (:8085 / :8086)" data-text-max-width="168.0" x="400.0" y="400.0" text-anchor="middle" class="node-title" font-size="15.61">LLM (:8085 / :8086)</text>
+  <text data-text-role="subtitle" data-full-text="qwen38-27b · qwen4-35b" data-text-max-width="168.0" x="400.0" y="422.0" text-anchor="middle" class="node-sub" font-size="12">qwen38-27b · qwen4-35b</text>
   </g>
   <g id="node-host-models" data-graph-role="node" data-node-id="host-models" data-semantic-role="cylinder" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="546,362,754,438">
   <ellipse cx="650.0" cy="371.5" rx="104.0" ry="9.5" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.2"/>
