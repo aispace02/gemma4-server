@@ -77,6 +77,8 @@ scripts/start-llm.sh qwen38-27b
 # 或切换为 qwen4-35b-a3b:
 # scripts/start-llm.sh qwen4-35b-a3b
 # 查看可用 LLM 及运行状态: scripts/start-llm.sh --list
+# 前台运行（实时打印日志，Ctrl+C 停止服务；默认后台运行，关闭终端不影响服务）:
+# scripts/start-llm.sh --fg qwen38-27b
 
 # 等价的手动操作:
 # docker compose up -d qwen38-27b

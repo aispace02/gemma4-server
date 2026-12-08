@@ -4,12 +4,19 @@
 # qwen-image 不受影响（共存时请自行确认内存余量，见 README 1.4 节）。
 #
 # 用法:
-#   scripts/start-llm.sh --list        列出 LLM 服务及运行状态
-#   scripts/start-llm.sh qwen38-27b    启动指定服务并等待 /health 就绪
+#   scripts/start-llm.sh --list           列出 LLM 服务及运行状态
+#   scripts/start-llm.sh qwen38-27b       后台启动并等待 /health 就绪（关闭终端不影响服务）
+#   scripts/start-llm.sh --fg qwen38-27b  前台启动，实时打印日志，Ctrl+C 停止服务
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 HEALTH_TIMEOUT=600 # 秒；大模型加载（mlock/多分片）可能需要数分钟
+
+fg=0
+if [[ ${1:-} == --fg ]]; then
+  fg=1
+  shift
+fi
 
 # 从 compose 配置识别 LLM 服务（command 以 llama-server 开头），
 # 每行输出: 服务名\t端口\t宿主机模型路径
@@ -52,7 +59,8 @@ list_services() {
 }
 
 usage() {
-  echo "用法: scripts/start-llm.sh <服务名|--list>"
+  echo "用法: scripts/start-llm.sh [--fg] <服务名|--list>"
+  echo "  --fg  前台运行: 实时打印日志，Ctrl+C 停止服务（默认后台运行）"
   list_services
 }
 
@@ -93,6 +101,11 @@ for r in "${rows[@]}"; do
     docker compose stop "$other"
   fi
 done
+
+if ((fg)); then
+  echo "前台启动 $name（实时日志，Ctrl+C 停止服务）..."
+  exec docker compose up "$name"
+fi
 
 echo "启动 $name ..."
 docker compose up -d "$name"
