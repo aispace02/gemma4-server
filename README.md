@@ -72,9 +72,14 @@ python3 scripts/update-models.py --list
 python3 scripts/update-models.py qwen38-27b
 python3 scripts/update-models.py qwen4-35b-a3b
 
-# 启动单个模型服务（两个 LLM 勿同时运行）
-docker compose up -d qwen38-27b
+# 启动指定 LLM（两个 LLM 勿同时运行；脚本会自动停止其他运行中的 LLM 并等待 /health 就绪）
+scripts/start-llm.sh qwen38-27b
 # 或切换为 qwen4-35b-a3b:
+# scripts/start-llm.sh qwen4-35b-a3b
+# 查看可用 LLM 及运行状态: scripts/start-llm.sh --list
+
+# 等价的手动操作:
+# docker compose up -d qwen38-27b
 # docker compose stop qwen38-27b && docker compose up -d qwen4-35b-a3b
 ```
 
