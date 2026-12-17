@@ -38,12 +38,30 @@
 python3 scripts/update-models.py qwen-image
 ```
 
-### 2.2 Docker Compose 日常启停
+### 2.2 一键启停与 Docker Compose 管理
 
-服务定义在 [`docker-compose.yml`](../docker-compose.yml) 的 `qwen-image` 中，默认开启 `--cfg-scale 6.0 --sage-attn`，使用 `network_mode: host` 监听 **`0.0.0.0:8083`**：
+推荐直接使用仓库提供的一键管理脚本 [`scripts/start-qwen-image.sh`](../scripts/start-qwen-image.sh)（自动从 [`docker-compose.yml`](../docker-compose.yml) 解析配置，启动前校验宿主机引擎与四件套权重、检查 64GB 统一内存余量，并轮询 `/sdcpp/v1/models/status` 等待就绪）：
 
 ```bash
-# 后台启动（首次无镜像会自动触发 docker compose build）
+# 后台启动并等待接口就绪（关闭终端不影响服务；首次无镜像会自动触发 build）
+scripts/start-qwen-image.sh
+
+# 查看运行状态、接口就绪、内存余量与四件套权重检查
+scripts/start-qwen-image.sh --status
+
+# 前台启动，实时输出日志，Ctrl+C 停止服务
+scripts/start-qwen-image.sh --fg
+
+# 查看实时日志 / 重启 / 停止并释放统一内存
+scripts/start-qwen-image.sh --logs
+scripts/start-qwen-image.sh --restart
+scripts/start-qwen-image.sh --stop
+```
+
+服务定义在 [`docker-compose.yml`](../docker-compose.yml) 的 `qwen-image` 中，默认开启 `--cfg-scale 6.0 --sage-attn`，使用 `network_mode: host` 监听 **`0.0.0.0:8083`**。等价的手动 `docker compose` 命令如下：
+
+```bash
+# 后台启动
 docker compose up -d qwen-image
 
 # 查看运行状态与实时日志
@@ -155,9 +173,29 @@ EOF
 
 ## 5. 宿主机命令行（`sd-cli`）用法
 
-无需启动 Docker 容器时，也可在宿主机直接调用 `/opt/sdcpp/bin/sd-cli` 进行批量生图或编辑（与容器一致默认启用 `--sage-attn`）：
+无需启动 Docker 容器时，也可在宿主机直接调用 `/opt/sdcpp/bin/sd-cli` 进行批量生图或编辑（与容器一致默认启用 `--sage-attn`）。
 
-### 5.1 文生图
+### 5.1 使用 `start-qwen-image.sh --cli` 快捷调用（推荐）
+
+[`scripts/start-qwen-image.sh`](../scripts/start-qwen-image.sh) `--cli` 会自动从 `docker-compose.yml` 读取四件套权重路径、默认 `--cfg-scale 6.0` 与 `--sage-attn`，并自动设置 `GGML_CUDA_ENABLE_UNIFIED_MEMORY=1`：
+
+```bash
+# 文生图（在当前目录输出 out.png）
+scripts/start-qwen-image.sh --cli -W 1024 -H 1024 --steps 20 \
+  -p "雨夜重庆老街巷口的霓虹灯咖啡馆，招牌写着'深夜咖啡馆'" -o out.png
+
+# 参考图编辑（多图按顺序重复传入 -r）
+scripts/start-qwen-image.sh --cli -r in.png --steps 40 \
+  -p "change 'A' to 'B'" -o edited.png
+
+# 查看示例或 sd-cli 完整参数
+scripts/start-qwen-image.sh --cli
+scripts/start-qwen-image.sh --cli --help
+```
+
+### 5.2 直接调用 `sd-cli`（完整参数参考）
+
+#### 文生图
 
 ```bash
 /opt/sdcpp/bin/sd-cli \
@@ -170,7 +208,7 @@ EOF
   -o out.png
 ```
 
-### 5.2 参考图编辑
+#### 参考图编辑
 
 ```bash
 /opt/sdcpp/bin/sd-cli \

@@ -118,7 +118,7 @@ curl -sN http://<JETSON_IP>:8086/v1/chat/completions \
   }'
 ```
 
-`qwen-image`（Qwen-Image-2.1 图像服务）的启停、Web UI、API 与 `sd-cli` 示例脚本已拆分至 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md)。
+`qwen-image`（Qwen-Image-2.1 图像服务）可通过 [`scripts/start-qwen-image.sh`](scripts/start-qwen-image.sh) 一键后台启动并等待就绪（支持 `--fg`、`--status`、`--restart`、`--stop`、`--cli`），完整启停、Web UI、API 与调优指南见 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md)。
 
 ## 2. 服务、端口与日常管理
 
