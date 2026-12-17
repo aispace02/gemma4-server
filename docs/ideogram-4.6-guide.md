@@ -62,7 +62,7 @@ export HF_TOKEN="hf_..."
 
 #### 第一步：更新并安装最新版 `stable-diffusion.cpp`
 
-参照仓库 [`README.md` §4.2](../README.md#42-更新-stable-diffusioncpp-optsdcpp)，将子模块更新至最新 `master` 并编译安装到独立前缀 `/opt/sdcpp`（静态链接内部 `ggml`，避免与 `/usr/local/lib` 下 `llama.cpp` 的 `ggml` 冲突）。
+参照仓库 [`README.md` §4.2](../README.md#42-更新-stable-diffusioncppoptsdcpp)，将子模块更新至最新 `master` 并编译安装到独立前缀 `/opt/sdcpp`（静态链接内部 `ggml`，避免与 `/usr/local/lib` 下 `llama.cpp` 的 `ggml` 冲突）。
 
 #### 第二步：准备组件权重
 
@@ -341,7 +341,7 @@ edited.save("ideogram4_6_edit.png")
 ### 4.4 `stable-diffusion.cpp` CLI 与 `sd-server` API 调用要点
 
 - **CLI 图像编辑**：在 `sd-cli` 命令中添加一个或多个 `--ref-image <路径>`，并指定新输出路径 `-o`。
-- **HTTP API 图像编辑注意**：若使用 `sd-server`，参照本仓库 [`README.md` §2.3](../README.md) 对 `qwen-image` 的实测经验，文生图可直接调用 OpenAI 兼容端点 `/v1/images/generations`；涉及参考图编辑时建议优先走原生异步端点 `/sdcpp/v1/*`（避免 `/v1/images/edits` 将首图视为 img2img init 图）。
+- **HTTP API 图像编辑注意**：若使用 `sd-server`，参照本仓库 [`qwen-image-2.1-guide.md` §4](qwen-image-2.1-guide.md#4-http-api-调用示例) 对 `qwen-image` 的实测经验，文生图可直接调用 OpenAI 兼容端点 `/v1/images/generations`；涉及参考图编辑时建议优先走原生异步端点 `/sdcpp/v1/*`（避免 `/v1/images/edits` 将首图视为 img2img init 图）。
 
 ---
 

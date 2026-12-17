@@ -1,12 +1,17 @@
 # Jetson Orin 本地推理服务
 
-本项目使用 Docker Compose 在 NVIDIA Jetson Orin AGX（JetPack 7.2 / CUDA 13.2.1 / Ubuntu 24.04）上运行本地 GGUF 推理服务：
+本项目使用 Docker Compose 在 NVIDIA Jetson Orin AGX（JetPack 7.2 / CUDA 13.2.1 / Ubuntu 24.04）上运行本地推理服务，按模型类型与推理引擎划分为以下三类：
 
-- `qwen38-27b`：Qwen3.8 27B Dense 文本推理服务（基于 `llama.cpp`，偏重高密度单点推理与硬核算法）
-- `qwen4-35b-a3b`：Qwen4 35B-A3B MoE 文本推理服务（基于 `llama.cpp`，偏重日常工程编码、Agent 多文件重构与长上下文高速交互）
-- `qwen-image`：文生图与图片编辑服务（基于 `stable-diffusion.cpp`）
+- **通用文本 LLM（基于 `llama.cpp` / `llama-server`）**：
+  - `qwen38-27b`：Qwen3.8 27B Dense 文本推理服务（偏重高密度单点推理与硬核算法）
+  - `qwen4-35b-a3b`：Qwen4 35B-A3B MoE 文本推理服务（偏重日常工程编码、Agent 多文件重构与长上下文高速交互）
+- **图像生成与编辑（基于 `stable-diffusion.cpp` / `sd-server`）**：
+  - `qwen-image`：Qwen-Image-2.1 文生图与参考图编辑服务（已部署，详见 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md)）
+  - `Ideogram 4.6 dev`：高精度图像编辑与文生图模型（新版 `stable-diffusion.cpp` 已支持，当前仅整理预案暂未部署，详见 [`docs/ideogram-4.6-guide.md`](docs/ideogram-4.6-guide.md)）
+- **3D 生成套件（独立宿主机 PyTorch 环境）**：
+  - `Idol`（`speridlabs/idol`）：单图转 3D Gaussian Splatting 工具套件（详见 [`docs/idol-guide.md`](docs/idol-guide.md)）
 
-> 仓库早期曾包含 Gemma-4 等模型配置，现已精简为上述服务；`qwen38-27b` 与 `qwen4-35b-a3b` 建议按需启停，不要同时常驻。
+> 仓库早期曾包含 Gemma-4 等模型配置，现已精简为上述服务；`qwen38-27b` 与 `qwen4-35b-a3b` 建议按需启停，不要同时常驻。通用文本 LLM 的接口与 Agent 接入见本文，图像与 3D 模型的完整调用脚本与调优细节已拆分至各自独立文档。
 
 **目录**
 
@@ -22,7 +27,7 @@
 
 ## 0. 架构总览
 
-核心设计为**轻量运行时镜像 + 宿主机预编译引擎只读挂载 + 宿主机共享模型卷**：`docker compose build` 仅打包 CUDA runtime 与少量系统库（两个服务共用同一份 [Dockerfile](Dockerfile)），不编译推理引擎也不打包模型；`docker compose up` 创建容器时再按 [docker-compose.yml](docker-compose.yml) 挂载宿主机二进制、模型目录和 GPU。
+核心设计为**轻量运行时镜像 + 宿主机预编译引擎只读挂载 + 宿主机共享模型卷**：`docker compose build` 仅打包 CUDA runtime 与少量系统库（各服务共用同一份 [Dockerfile](Dockerfile)），不编译推理引擎也不打包模型；`docker compose up` 创建容器时再按 [docker-compose.yml](docker-compose.yml) 挂载宿主机二进制、模型目录和 GPU。
 
 ![Jetson Orin Docker 推理服务架构](docs/architecture/docker-architecture.svg)
 
@@ -33,7 +38,7 @@
 | CUDA 运行库和系统依赖 | 是 | NGC `cuda:13.2.1-runtime-ubuntu24.04`、`Dockerfile` | 镜像内系统库（含 `libcurl4`/`libssl3t64`、`libgomp1`） | 修改 `Dockerfile` 后 `docker compose build` |
 | `llama-server` 与共享库 | 否 | `/usr/local/bin`、`/usr/local/lib` | `qwen38-27b` / `qwen4-35b-a3b`：`/opt/llama/bin`、`/opt/llama/lib`（`:ro`，避开 CDI 扫描） | 宿主机编译安装后启动或重启对应服务 |
 | `sd-server`（静态链接 `ggml`） | 否 | `/opt/sdcpp/bin` | `qwen-image`：`/opt/sdcpp/bin`（`:ro`，与 `llama.cpp` 隔离） | 宿主机编译安装后启动或重启 `qwen-image` |
-| 模型权重与附属文件 | 否 | `/mnt/ssd/huggingface` | 两服务共用：`/root/.cache/huggingface`（读写） | 使用更新脚本后启动或重启对应服务 |
+| 模型权重与附属文件 | 否 | `/mnt/ssd/huggingface` | 各服务共用：`/root/.cache/huggingface`（读写） | 使用更新脚本后启动或重启对应服务 |
 | GPU 与 NVIDIA Driver | 否 | Jetson 宿主机 | `runtime: nvidia` + `nvidia.com/gpu=all` + `NVIDIA_VISIBLE_DEVICES=all` / `NVIDIA_DRIVER_CAPABILITIES=all` | 更新 JetPack/驱动和宿主机配置 |
 | 运行时参数与网络 | 否 | `docker-compose.yml` | `network_mode: host`、`GGML_CUDA_ENABLE_UNIFIED_MEMORY=1`、`ulimits.memlock: -1` | `docker compose up -d <service>` 重建容器 |
 
@@ -113,17 +118,17 @@ curl -sN http://<JETSON_IP>:8086/v1/chat/completions \
   }'
 ```
 
-`qwen-image` 的启动与请求验证见 [2.3 节](#23-qwen-image-图像服务用法)。
+`qwen-image`（Qwen-Image-2.1 图像服务）的启停、Web UI、API 与 `sd-cli` 示例脚本已拆分至 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md)。
 
 ## 2. 服务、端口与日常管理
 
 所有服务使用 `network_mode: host`，无 Docker 端口映射。
 
-| Compose 服务 | 模型 | 后端端口 | 上下文 | 适用场景 |
-| --- | --- | ---: | ---: | --- |
-| `qwen38-27b` | Qwen3.8 27B Dense（内置 MTP + `q8_0` KV） | 8085 | 256K | 高密度单点推理、硬核算法/模板逻辑 |
-| `qwen4-35b-a3b` | Qwen4 35B-A3B MoE（内置 MTP + `f16` KV + Engram 懒加载） | 8086 | 256K（原生 1M） | 日常工程编码、Agent 多文件重构、长上下文高速交互 |
-| `qwen-image` | Qwen-Image-2.1 (sd.cpp) | 8083 | — | 文生图、图片编辑（支持参考图） |
+| Compose 服务 | 类别与推理引擎 | 模型 | 后端端口 | 上下文 | 适用场景 / 文档 |
+| --- | --- | --- | ---: | ---: | --- |
+| `qwen38-27b` | 文本 LLM（`llama.cpp`） | Qwen3.8 27B Dense（内置 MTP + `q8_0` KV） | 8085 | 256K | 高密度单点推理、硬核算法/模板逻辑 |
+| `qwen4-35b-a3b` | 文本 LLM（`llama.cpp`） | Qwen4 35B-A3B MoE（内置 MTP + `f16` KV + Engram 懒加载） | 8086 | 256K（原生 1M） | 日常工程编码、Agent 多文件重构、长上下文高速交互 |
+| `qwen-image` | 图像生成/编辑（`stable-diffusion.cpp`） | Qwen-Image-2.1 | 8083 | — | 文生图、参考图编辑、RGBA 透明图（详见 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md)） |
 
 > **64GB 统一内存共存提示**：
 >
@@ -164,69 +169,17 @@ jtop          # Jetson 整机 GPU/CPU/内存/功耗状态
 docker stats  # 各容器 CPU、内存与 I/O 占用
 ```
 
-### 2.3 qwen-image 图像服务用法
+### 2.3 图像与多模态模型文档索引
 
-`qwen-image` 由 `sd-server` 提供服务，同时暴露 OpenAI 兼容（`/v1/images/*`）、A1111 WebUI 兼容（`/sdapi/v1/*`）和原生异步任务（`/sdcpp/v1/*`）三套 API，返回图片均为 base64。
+本仓库将**图像生成/编辑**及 **3D 生成**模型的使用脚本、Web UI 说明与调优参数从主 README 拆分至 `docs/` 独立指南，以区分开通用文本 LLM 与视觉生成模型：
 
-**文生图**（OpenAI 兼容端点）：
+| 模型 | 推理引擎 | 当前状态 | 指南文档 |
+| --- | --- | --- | --- |
+| **Qwen-Image-2.1**（`qwen-image`） | **`stable-diffusion.cpp`**（`sd-server` / `sd-cli`） | 已部署（`:8083`） | [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md) |
+| **Ideogram 4.6 dev** | **`stable-diffusion.cpp`**（也支持官方 PyTorch / `diffusers`） | 仅文档预案（暂未部署） | [`docs/ideogram-4.6-guide.md`](docs/ideogram-4.6-guide.md) |
+| **Idol**（`speridlabs/idol`） | 宿主机独立 PyTorch `.venv` | 已部署（Gradio `:7860` / CLI） | [`docs/idol-guide.md`](docs/idol-guide.md) |
 
-```bash
-curl -s http://localhost:8083/v1/images/generations \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "prompt": "a cartoon sloth mascot waving, flat vector illustration",
-    "size": "1024x1024",
-    "output_format": "png"
-  }' | python3 -c 'import json,base64,sys; d=json.load(sys.stdin)["data"][0]["b64_json"]; open("out.png","wb").write(base64.b64decode(d))'
-```
-
-**图片编辑**（请使用原生异步 API `/sdcpp/v1/img_gen` + `ref_images`）：
-
-```bash
-python3 - <<'EOF'
-import base64, json, time, urllib.request
-
-b64 = base64.b64encode(open("<输入图.png>", "rb").read()).decode()
-body = {
-    "prompt": "change 'IF' to 'ID'",          # 编辑指令
-    "ref_images": ["data:image/png;base64," + b64],
-    # "width"/"height" 可省略，默认沿用参考图尺寸
-}
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-req = urllib.request.Request("http://localhost:8083/sdcpp/v1/img_gen",
-    data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-job = json.load(opener.open(req, timeout=30))              # 提交任务
-while True:                                                # 轮询直到完成
-    time.sleep(5)
-    st = json.load(opener.open(urllib.request.Request(
-        f"http://localhost:8083/sdcpp/v1/jobs/{job['id']}"), timeout=30))
-    if st["status"] == "completed":
-        open("out.png", "wb").write(base64.b64decode(st["result"]["images"][0]["b64_json"]))
-        print("saved out.png"); break
-    if st["status"] in ("failed", "cancelled"):
-        raise SystemExit(st)
-EOF
-```
-
-注意事项：
-
-- **编辑勿用 `/v1/images/edits`**：OpenAI 兼容编辑端点会把第一张上传图同时当作 init 图（img2img 语义），实测会导致编辑指令不生效；文生图端点 `/v1/images/generations` 不受影响。
-- 编辑指令措辞参考官方示例风格（如 `change 'A' to 'B'`），可将保持其余部分不变的约束一并写入 `prompt`。
-- 宿主机命令行批量编辑可直接调用 `sd-cli`（与容器一致默认使用 `--sage-attn`）：
-
-  ```bash
-  /opt/sdcpp/bin/sd-cli \
-      --diffusion-model /mnt/ssd/huggingface/qwen-image-2.1-Q4_K_M.gguf \
-      --vae /mnt/ssd/huggingface/vae/qwen_image_2.1_vae_bf16.safetensors \
-      --llm /mnt/ssd/huggingface/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf \
-      --llm_vision /mnt/ssd/huggingface/mmproj-BF16.gguf \
-      --cfg-scale 6.0 --sage-attn \
-      -r <输入图.png> -p "change 'A' to 'B'" -o <输出图.png>
-  ```
-
-- 生成尺寸必须能被 32 整除；采样参数通过 `sd_cpp_extra_args` 传递（OpenAI/A1111 端点内嵌在 `prompt` 中，如 `<sd_cpp_extra_args>{"sample_params":{"sample_steps":28}}</sd_cpp_extra_args>`，原生 `/sdcpp/v1/*` 直接写在请求体），完整字段见 `sd.cpp` 仓库 `examples/server/api.md`。
-- 需要 RGBA 透明输出时，在 `prompt` 中加入固定句式：`This is an RGBA image with transparency. <描述>. The image has alpha channel and the background is transparent.`（仅 `png`/`webp` 保留透明通道）。
-- AGX 实测耗时（Q4_K_M，832×832）：文生图 12 步约 2.5 分钟；编辑默认步数约 4 分钟。
+> 以上使用 **`stable-diffusion.cpp`** 的模型共用宿主机 `/opt/sdcpp` 下的 `sd-server` 与 `sd-cli`（见 [4.2 节](#42-更新-stable-diffusioncppoptsdcpp)），且可共用 `/mnt/ssd/huggingface/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf` 文本编码器。
 
 ## 3. 模型更新
 
@@ -318,6 +271,8 @@ sudo ldconfig
 
 ### 4.2 更新 stable-diffusion.cpp（/opt/sdcpp）
 
+`stable-diffusion.cpp` 为本仓库图像模型的推理引擎（当前已部署 `qwen-image` 即 **Qwen-Image-2.1**；新版引擎同时已原生支持 **Ideogram 4.6 dev**，预案见 [`docs/ideogram-4.6-guide.md`](docs/ideogram-4.6-guide.md)）。
+
 **必须安装到独立前缀 `/opt/sdcpp`**：`sd.cpp` 自带 fork 版 `ggml`，与 `llama.cpp` 在 `/usr/local/lib` 中的 `ggml` 共享库同名但不兼容，混装会互相覆盖。默认静态链接 `ggml` 等内部库（`SD_BUILD_SHARED_LIBS=OFF`），仍动态链接镜像内的 CUDA runtime / `libgomp1` 与宿主机 NVIDIA 驱动库；安装产物仅 `bin/sd-cli`、`bin/sd-server`。
 
 ```bash
@@ -343,7 +298,7 @@ sudo cmake --install stable-diffusion.cpp/build --prefix /opt/sdcpp
 - **Jetson/UMA 优化现状**：`sd.cpp` 无额外 Jetson 专用编译开关。容器通过环境变量 `GGML_CUDA_ENABLE_UNIFIED_MEMORY=1` 触发 `cudaMallocManaged` 与系统内存预算计算（当前 `ggml` CUDA 代码将 `integrated` 硬编码为 `false`，因此依赖该变量显式启用 UMA）；`sm_87` 对应的 MMVQ 分支由 `-DCMAKE_CUDA_ARCHITECTURES=87` 编译并在运行时选择；`GGML_CUDA_GRAPHS` 在 `ggml` 中为 `llama.cpp` 专用，不适用于 `sd.cpp`。
 - **SageAttention（`--sage-attn`，已启用）**：补丁版 `ggml` 自带原生 CUDA INT8 注意力 kernel（`sm_87` 走 SM80+ 兼容路径，无需额外开关），AGX 实测采样比 `--diffusion-fa` 快约 10%（832×832、20 步、同种子：169.8s → 151.8s）；注意力量化会轻微改变同种子数值输出，不支持的层自动回退 FlashAttention。详见 `sd.cpp` 仓库 `docs/sage_attention.md`。
 - **已知上游 UMA Issue**：[#1586](https://github.com/leejet/stable-diffusion.cpp/issues/1586)（运行时切换模型在 UMA 上可能 SEGV；本部署固定单一模型不受影响）、[#1587](https://github.com/leejet/stable-diffusion.cpp/issues/1587)（UMA 下 VAE 缓冲未释放导致 OOM，已修复）。
-- **Web UI 前端**：默认构建会跳过需要 Node.js ≥ 20 与 `pnpm` 的前端（不影响 `/v1`、`/sdapi/v1`、`/sdcpp/v1` API）。如需开启，可先安装 `pnpm`（`npm config set registry https://registry.npmmirror.com && npm install -g pnpm`），再加 `-DSD_SERVER_BUILD_FRONTEND=ON` 重编。
+- **Web UI 前端**：默认构建会跳过需要 Node.js ≥ 20 与 `pnpm` 的前端（不影响 `/v1`、`/sdapi/v1`、`/sdcpp/v1` API）。如需开启（通过浏览器 `http://<JETSON_IP>:8083/` 使用），可先安装 `pnpm`（`npm config set registry https://registry.npmmirror.com && npm install -g pnpm`），再显式指定 `-DSD_SERVER_BUILD_FRONTEND=ON -DPNPM_EXECUTABLE="$(command -v pnpm)"` 重新配置并增量编译 `--target sd-server`（若此前跳过过前端，显式传 `PNPM_EXECUTABLE` 可覆盖旧 CMakeCache 缓存）。
 
 ## 5. Docker 构建策略与兼容性修复
 
@@ -353,7 +308,7 @@ sudo cmake --install stable-diffusion.cpp/build --prefix /opt/sdcpp
 | --- | --- | --- |
 | 更新模型权重、`/usr/local` 或 `/opt/sdcpp` 引擎 | 否 | `docker compose restart <service>`（未运行时用 `up -d`） |
 | 修改 `docker-compose.yml`（命令、环境变量、卷、`ulimits` 等） | 否 | `docker compose up -d <service>`（必要时加 `--force-recreate`） |
-| 修改 `Dockerfile` | 是（两服务共用同一 `Dockerfile`） | `docker compose build && docker compose up -d --force-recreate` |
+| 修改 `Dockerfile` | 是（各服务共用同一 `Dockerfile`） | `docker compose build && docker compose up -d --force-recreate` |
 
 ### 5.2 NVIDIA Container Toolkit 兼容性修复
 
@@ -476,7 +431,7 @@ Pi Agent 可直连 Jetson 的 `qwen38-27b`（`:8085`）与 `qwen4-35b-a3b`（`:8
 }
 ```
 
-> `qwen-image` 为图像生成/编辑服务，无需注册到聊天 Agent。Pi 的本地模型路径不经过 Headroom；其缓存与上下文优化由 Pi 自身扩展处理。
+> `qwen-image` 为图像生成/编辑服务，无需注册到聊天 Agent；如需让 Agent 以工具形式调用它，见 [`docs/qwen-image-2.1-guide.md`](docs/qwen-image-2.1-guide.md#7-agent-与外部客户端接入说明)。Pi 的本地模型路径不经过 Headroom；其缓存与上下文优化由 Pi 自身扩展处理。
 
 ### 7.2 Pi Agent 设置默认模型
 
@@ -551,10 +506,14 @@ headroom proxy --host 127.0.0.1 --port 8788 \
 
 ## 8. 参考资源
 
+- **仓库专题指南**：
+  - [Qwen-Image-2.1 (`qwen-image`) 部署与使用指南](docs/qwen-image-2.1-guide.md)（`stable-diffusion.cpp`）
+  - [Ideogram 4.6 dev 模型介绍、使用与部署指南](docs/ideogram-4.6-guide.md)（`stable-diffusion.cpp` / 官方 PyTorch / `diffusers`）
+  - [Idol (`speridlabs/idol`) 单图转 3D Gaussian Splat 部署与使用指南](docs/idol-guide.md)（独立 PyTorch 环境）
 - [NVIDIA AI IOT](https://github.com/NVIDIA-AI-IOT)
 - [Jetson Containers Quickstart](https://forums.developer.nvidia.com/t/jetson-containers-quickstart-on-nvidia-jetson-agx-64gb/365700)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)（`qwen38-27b` / `qwen4-35b-a3b` 服务引擎）
 - [unsloth/Qwen4-35B-A3B-GGUF（ModelScope）](https://www.modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF)（Qwen4 35B-A3B GGUF 与 Engram 分片）
 - [Unsloth Qwen4 运行指南](https://unsloth.ai/docs/models/qwen4)（MTP、`--lazy-mode`、Engram 懒加载与采样参数参考）
-- [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)（`qwen-image` 服务引擎；用法见 `docs/qwen_image_2.1.md`，API 见 `examples/server/api.md`）
+- [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)（`qwen-image` 及 `Ideogram 4.6 dev` 图像引擎；用法见 `docs/models/qwen_image_2.1.md` / `docs/models/ideogram4.md`，API 见 `examples/server/api.md`）
 - [unsloth/Qwen-Image-2.1-GGUF（ModelScope）](https://www.modelscope.cn/models/unsloth/Qwen-Image-2.1-GGUF)（扩散模型 GGUF；其余组件见 [`scripts/update-models.py`](scripts/update-models.py)）
